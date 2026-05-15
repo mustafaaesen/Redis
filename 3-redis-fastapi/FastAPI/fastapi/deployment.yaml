@@ -1,0 +1,116 @@
+apiVersion: apps/v1
+#deployment için api versiyonu
+
+kind: Deployment
+#stateless uygulamalar için deployment kullanılır fastapi veri tutmaz bu yüzden
+#deployment tercih edilmiştir replica yönetimi rolling update scale in/out sağlar
+
+metadata:
+  name: fastapi-app #diğer özellikleri tarafından çağrılacak adı
+
+  namespace: fastapi-um  #deployment'ın çalışacağı izolasyon ortamı
+
+
+spec:
+
+  replicas: 2 #kaç adet çalıştırılacağı rolling update basic HA için minimum 2 dir
+
+  #---------------------Rolling Update İle Eklenen Kısım-----------------------------------
+
+  strategy:
+    type: RollingUpdate
+    # güncelleme tipi rolling update
+
+    rollingUpdate:
+      maxUnavailable: 1
+      # güncelleme sırasında aynı anda en fazla 1 pod kapalı olabilir
+
+      maxSurge: 1
+      # güncelleme sırasında 1 ekstra pod geçici olarak açılabilir
+    
+  #------------------------Rolling Update ile Eklenen Kısım-------------------------
+
+  selector:
+
+    matchLabels:
+      app: fastapi #deployment'ın yöneteceği podlar için etiket atanması
+
+  
+  template:
+    #oluşturulacak pod'un şablonu
+
+    metadata:
+      labels:
+        app: fastapi  #selector ile eşleşerek podları bulacağı label
+
+      
+    spec:
+      containers: 
+        - name: fastapi #pod içindeki container adı
+
+          image: mustafaaeesen/fastapi-um:2.0
+          #kullanılacak docker image
+
+          imagePullPolicy: IfNotPresent
+          #çekme politikası localde varsa tekrar çekmez
+
+          ports: 
+            - containerPort: 8000 #container içinde dinlenecek port service buraya trafik yönlendirir
+
+
+          envFrom:
+            - secretRef:
+                name: fastapi-secret 
+                #oluşturulan secret'tan değişkenlerin inject edilmesi 
+                #database bilgileri gibi hassas bilgiler buradan gelir
+
+          env:
+            - name: POSTGRES_HOST
+              value: postgres
+              #Kubernetes içinde postgres service adı budur
+              #localhost yerine service adı kullanılır (çok kritik)
+
+
+          resources:
+            #kaynak yönetimi production disiplini gösterir
+
+            requests:
+              cpu: "100m" #min garanti cpu scheduler buna göre pod yerleştirir
+
+              memory: "128Mi" #min garanti hafıza 
+
+            limits:
+              cpu: "500m" #max garanti cpu 
+              
+              memory: "256Mi" #max garanti ram leak durumunda pod öldürülür
+
+          readinessProbe:
+              #pod'un trafik almaya hazır olup olmadığını kontrol eder
+
+              #pod çalışsa bile db hazırlığı migration tamamlanması veya uygulamanın boot sürecinde olup 
+              #olmadığını kontrol eder
+
+              #bunlar tamam olmadan trafik göndermez
+
+              httpGet:
+                path: /health/db # fastapi main.py de olan route db bağlantı kontrolü
+
+                port: 8000 #container içindeki port
+              
+              initialDelaySeconds: 5 #pod ayağa kalktıktan sonra yapılacak kontrol için süre (saniye)
+
+              periodSeconds: 10  #kontrol sıklığı (saniye)
+
+          livenessProbe:
+            #container yaşayıp yaşamadığını kontrol eder thread deadlock memory leak gibi durumlarda kubernetes restart eder
+
+              httpGet:
+                path: /health/db #fastapi main.py de olan route
+
+                port: 8000
+
+              initialDelaySeconds: 10
+               #pod ayağa kalktıktan sonra yapılacak kontrol için süre (saniye) uygulama açılmış olsun diye geç başlar
+
+              periodSeconds: 20
+              #kontrol sıklığı (saniye)
